@@ -117,7 +117,6 @@ class TabletShellViewState extends State<TabletShellView> {
       ? TabletDisplayMode.photoFrame
       : TabletDisplayMode.home;
   TabletPanel? _panel;
-  String? _compareShotId;
   QuickEditor? _editor;
   late final WorkflowSettingsCommitter _committer = WorkflowSettingsCommitter(
     workflowController: widget.workflowController,
@@ -146,6 +145,7 @@ class TabletShellViewState extends State<TabletShellView> {
   LiveTargets? _liveTargets;
   bool _scaleLost = false;
   bool _stopRequested = false;
+  bool _flushingOverSummary = false;
   String? _shotId;
   bool _shotDiscarded = false;
   ShotReviewSession? _review;
@@ -346,7 +346,6 @@ class TabletShellViewState extends State<TabletShellView> {
     setState(() {
       _screen = screen;
       _panel = screen == TabletDisplayMode.panel ? panel : null;
-      _compareShotId = null;
       _editor = null;
       _preparing = null;
       _now = _wallNow();
@@ -357,11 +356,6 @@ class TabletShellViewState extends State<TabletShellView> {
 
   void _openPanel(TabletPanel panel) =>
       _go(TabletDisplayMode.panel, panel: panel);
-
-  void _openComparison(String shotId) {
-    _openPanel(TabletPanel.history);
-    setState(() => _compareShotId = shotId);
-  }
 
   void _goHome() => _go(TabletDisplayMode.home);
 
@@ -428,6 +422,7 @@ class TabletShellViewState extends State<TabletShellView> {
     setState(() {
       _machine = machine;
       _snapshot = null;
+      _flushingOverSummary = false;
       _waterLevels = null;
       _startPolicy = startPolicyFor(machine);
       if (machine == null && _editor == QuickEditor.tank) _editor = null;
@@ -463,7 +458,14 @@ class TabletShellViewState extends State<TabletShellView> {
   void _onSnapshot(MachineSnapshot snapshot) {
     if (!mounted) return;
     final state = snapshot.state.state;
-    final mode = _maintenance.ownsState(state) ? null : liveModeFor(state);
+    final wasFlushingOverSummary = _flushingOverSummary;
+    _flushingOverSummary =
+        state == MachineState.flush &&
+        !_maintenance.ownsState(state) &&
+        (wasFlushingOverSummary || _screen == TabletDisplayMode.summary);
+    final mode = _flushingOverSummary || _maintenance.ownsState(state)
+        ? null
+        : liveModeFor(state);
     final previousReadiness = _readiness;
     final previousPolicy = _startPolicy;
     _snapshot = snapshot;
@@ -476,7 +478,8 @@ class TabletShellViewState extends State<TabletShellView> {
       _endLive();
     } else if (mode != null) {
       _continueLive(mode, snapshot);
-    } else if (_readiness != previousReadiness ||
+    } else if (_flushingOverSummary != wasFlushingOverSummary ||
+        _readiness != previousReadiness ||
         _startPolicy != previousPolicy) {
       setState(() {});
     }
@@ -941,11 +944,15 @@ class TabletShellViewState extends State<TabletShellView> {
       TabletDisplayMode.summary when _summary != null => ShotSummaryView(
         summary: _summary!,
         onDone: _goHome,
+        onStopFlush: _flushingOverSummary
+            ? () => _request(MachineState.idle)
+            : null,
         onPhotoFrame: enterPhotoFrame,
         review: _review,
         samples: _telemetry.samples,
         onUseGrind: _useGrind,
-        onCompare: widget.shotStorage == null ? null : _openComparison,
+        recipe: _workflow.profile.title,
+        now: _wallNow(),
         onOpenHistory: _summary!.mode == LiveMode.espresso
             ? () => _openPanel(TabletPanel.history)
             : null,
@@ -1038,7 +1045,6 @@ class TabletShellViewState extends State<TabletShellView> {
     TabletPanel.history => ShotHistoryPanel(
       storage: widget.shotStorage,
       editor: _shotEditor,
-      compareShotId: _compareShotId,
       onUseGrind: _useGrind,
       onEditNotSaved: _reportShotNotSaved,
       workflowController: widget.workflowController,

@@ -5,6 +5,7 @@ import 'package:logging/logging.dart';
 import 'package:reaprime/src/controllers/shot_editor.dart';
 import 'package:reaprime/src/models/data/shot_annotations.dart';
 import 'package:reaprime/src/models/data/shot_record.dart';
+import 'package:reaprime/src/models/data/taste_point.dart';
 import 'package:reaprime/src/models/data/workflow_context.dart';
 
 const Duration shotReviewSaveDelay = Duration(milliseconds: 600);
@@ -65,6 +66,12 @@ class ShotReviewSession extends ChangeNotifier {
     final pending = _pending;
     if (pending.clearEnjoyment) return null;
     return pending.enjoyment ?? _annotations?.enjoyment;
+  }
+
+  TastePoint? get taste {
+    final pending = _pending;
+    if (pending.clearTaste) return null;
+    return pending.taste ?? TastePoint.fromExtras(_annotations?.extras);
   }
 
   String get notes =>

@@ -6,6 +6,7 @@ import 'package:reaprime/src/controllers/shot_review_session.dart';
 import 'package:reaprime/src/controllers/workflow_controller.dart';
 import 'package:reaprime/src/models/data/shot_annotations.dart';
 import 'package:reaprime/src/models/data/shot_record.dart';
+import 'package:reaprime/src/models/data/taste_point.dart';
 import 'package:reaprime/src/models/data/workflow_context.dart';
 import 'package:reaprime/src/services/database/database.dart'
     hide ShotRecord, Workflow;
@@ -118,6 +119,29 @@ void main() {
     final stored = (await storage.getShot('cleared'))!;
     expect(stored.annotations?.enjoyment, isNull);
     expect(stored.annotations?.espressoNotes, '');
+    expect(stored.annotations?.extras, {'visualizerId': 'abc'});
+  });
+
+  test('logging and clearing a taste keeps other custom data', () async {
+    await store(
+      'tasted',
+      annotations: const ShotAnnotations(extras: {'visualizerId': 'abc'}),
+    );
+    final taste = TastePoint(balance: -0.4, strength: 0.3);
+    await editor.apply('tasted', ShotEdit(taste: taste));
+    expect(updates.single.$2, {
+      'annotations': {
+        'extras': {
+          'taste': {'balance': -0.4, 'strength': 0.3},
+        },
+      },
+    });
+    var stored = (await storage.getShot('tasted'))!;
+    expect(stored.annotations?.extras?['visualizerId'], 'abc');
+    expect(TastePoint.fromExtras(stored.annotations?.extras), taste);
+
+    await editor.apply('tasted', const ShotEdit(clearTaste: true));
+    stored = (await storage.getShot('tasted'))!;
     expect(stored.annotations?.extras, {'visualizerId': 'abc'});
   });
 

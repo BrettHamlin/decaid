@@ -28,7 +28,6 @@ class ShotHistoryPanel extends StatefulWidget {
   final ValueChanged<String> onRepeated;
   final ValueChanged<String>? onUseGrind;
   final VoidCallback? onEditNotSaved;
-  final String? compareShotId;
 
   const ShotHistoryPanel({
     super.key,
@@ -40,7 +39,6 @@ class ShotHistoryPanel extends StatefulWidget {
     this.editor,
     this.onUseGrind,
     this.onEditNotSaved,
-    this.compareShotId,
   });
 
   @override
@@ -81,8 +79,6 @@ class _ShotHistoryPanelState extends State<ShotHistoryPanel> {
     _shotsSubscription = widget.editor?.persistence.shotsChanged.listen(
       (_) => _onShotsChanged(),
     );
-    final compareShotId = widget.compareShotId;
-    if (compareShotId != null) unawaited(_openComparison(compareShotId));
     _loadMore();
   }
 
@@ -233,26 +229,6 @@ class _ShotHistoryPanelState extends State<ShotHistoryPanel> {
     } catch (_) {
       return;
     }
-  }
-
-  Future<void> _openComparison(String shotId) async {
-    final storage = widget.storage;
-    if (storage == null) return;
-    _detailId = shotId;
-    domain.ShotRecord? shot;
-    try {
-      shot = await storage.getShot(shotId);
-    } catch (_) {
-      shot = null;
-    }
-    if (!mounted || _detailId != shotId) return;
-    if (shot == null) {
-      _detailId = null;
-      _syncDetail();
-      return;
-    }
-    setState(() => _showDetail(shot));
-    await _startComparison();
   }
 
   Future<void> _startComparison() async {

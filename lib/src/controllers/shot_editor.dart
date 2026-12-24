@@ -1,6 +1,7 @@
 import 'package:reaprime/src/controllers/persistence_controller.dart';
 import 'package:reaprime/src/models/data/shot_annotations.dart';
 import 'package:reaprime/src/models/data/shot_record.dart';
+import 'package:reaprime/src/models/data/taste_point.dart';
 import 'package:reaprime/src/models/data/workflow_context.dart';
 
 class ShotNotFoundException implements Exception {
@@ -18,6 +19,8 @@ class ShotEdit {
   final String? espressoNotes;
   final double? actualDoseWeight;
   final String? grinderSetting;
+  final TastePoint? taste;
+  final bool clearTaste;
 
   const ShotEdit({
     this.enjoyment,
@@ -25,7 +28,10 @@ class ShotEdit {
     this.espressoNotes,
     this.actualDoseWeight,
     this.grinderSetting,
-  }) : assert(enjoyment == null || !clearEnjoyment);
+    this.taste,
+    this.clearTaste = false,
+  }) : assert(enjoyment == null || !clearEnjoyment),
+       assert(taste == null || !clearTaste);
 
   static const none = ShotEdit();
 
@@ -34,16 +40,21 @@ class ShotEdit {
       !clearEnjoyment &&
       espressoNotes == null &&
       actualDoseWeight == null &&
-      grinderSetting == null;
+      grinderSetting == null &&
+      taste == null &&
+      !clearTaste;
 
   ShotEdit followedBy(ShotEdit later) {
     final laterRates = later.clearEnjoyment || later.enjoyment != null;
+    final laterTastes = later.clearTaste || later.taste != null;
     return ShotEdit(
       enjoyment: laterRates ? later.enjoyment : enjoyment,
       clearEnjoyment: laterRates ? later.clearEnjoyment : clearEnjoyment,
       espressoNotes: later.espressoNotes ?? espressoNotes,
       actualDoseWeight: later.actualDoseWeight ?? actualDoseWeight,
       grinderSetting: later.grinderSetting ?? grinderSetting,
+      taste: laterTastes ? later.taste : taste,
+      clearTaste: laterTastes ? later.clearTaste : clearTaste,
     );
   }
 
@@ -52,6 +63,8 @@ class ShotEdit {
       if (clearEnjoyment || enjoyment != null) 'enjoyment': enjoyment,
       'espressoNotes': ?espressoNotes,
       'actualDoseWeight': ?actualDoseWeight,
+      if (clearTaste || taste != null)
+        'extras': {TastePoint.extrasKey: taste?.toJson()},
     };
     return {
       if (annotations.isNotEmpty) 'annotations': annotations,
@@ -62,6 +75,15 @@ class ShotEdit {
     };
   }
 
+  Map<String, dynamic>? _extrasFor(Map<String, dynamic>? stored) {
+    final taste = this.taste;
+    if (taste != null) {
+      return {...?stored, TastePoint.extrasKey: taste.toJson()};
+    }
+    if (!clearTaste || stored == null) return null;
+    return {...stored}..remove(TastePoint.extrasKey);
+  }
+
   ShotRecord applyTo(ShotRecord record) {
     final workflow = record.workflow;
     return record.copyWith(
@@ -70,6 +92,7 @@ class ShotEdit {
         clearEnjoyment: clearEnjoyment,
         espressoNotes: espressoNotes,
         actualDoseWeight: actualDoseWeight,
+        extras: _extrasFor(record.annotations?.extras),
       ),
       workflow: grinderSetting == null
           ? workflow

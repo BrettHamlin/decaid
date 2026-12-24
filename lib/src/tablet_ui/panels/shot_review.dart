@@ -9,7 +9,6 @@ import 'package:reaprime/src/tablet_ui/dial_theme.dart';
 import 'package:reaprime/src/tablet_ui/dial_widgets.dart';
 import 'package:reaprime/src/tablet_ui/home/editor_controls.dart';
 
-const double shotReviewPanelWidth = 490;
 const int _ratingMax = 10;
 const double _doseStep = 0.1;
 const double _doseMin = 1;
@@ -90,12 +89,14 @@ class ShotReviewPanel extends StatefulWidget {
   final ShotReviewSession session;
   final ValueChanged<ReviewTextField> onEditText;
   final ValueChanged<String>? onUseGrind;
+  final bool afterShot;
 
   const ShotReviewPanel({
     super.key,
     required this.session,
     required this.onEditText,
     this.onUseGrind,
+    this.afterShot = false,
   });
 
   @override
@@ -175,23 +176,13 @@ class _ShotReviewPanelState extends State<ShotReviewPanel> {
       listenable: _session,
       builder: (context, _) {
         final enabled = _session.acceptsEdits;
+        if (widget.afterShot) return _buildAfterShot(enabled);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _RatingHeader(enjoyment: _session.enjoyment),
             const SizedBox(height: 8),
-            Row(
-              children: [
-                for (var value = 1; value <= _ratingMax; value++)
-                  Expanded(
-                    child: _RatingSegment(
-                      value: value,
-                      filled: value <= (_session.enjoyment ?? 0),
-                      onTap: enabled ? () => _rate(value) : null,
-                    ),
-                  ),
-              ],
-            ),
+            _buildRatingRow(1, _ratingMax, enabled),
             const SizedBox(height: 6),
             _buildDose(enabled),
             _buildGrind(enabled),
@@ -209,12 +200,7 @@ class _ShotReviewPanelState extends State<ShotReviewPanel> {
               ],
             ),
             const SizedBox(height: 8),
-            _NoteButton(
-              notes: _session.notes,
-              onTap: enabled
-                  ? () => widget.onEditText(ReviewTextField.notes)
-                  : null,
-            ),
+            _buildNote(enabled),
             const Spacer(),
             SizedBox(height: 50, child: _buildFooter()),
           ],
@@ -222,6 +208,54 @@ class _ShotReviewPanelState extends State<ShotReviewPanel> {
       },
     );
   }
+
+  Widget _buildAfterShot(bool enabled) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      SizedBox(
+        height: 30,
+        child: _RatingHeader(
+          enjoyment: _session.enjoyment,
+          title: 'How much did you like it?',
+          fontSize: 20,
+        ),
+      ),
+      const SizedBox(height: 8),
+      _buildRatingRow(1, 5, enabled, height: 58),
+      const SizedBox(height: 6),
+      _buildRatingRow(6, _ratingMax, enabled, height: 58),
+      const SizedBox(height: 18),
+      _buildGrind(enabled, label: 'Grinder setting'),
+      const SizedBox(height: 18),
+      _buildNote(enabled),
+      const Spacer(),
+      SizedBox(height: 50, child: _buildFooter()),
+    ],
+  );
+
+  Widget _buildRatingRow(
+    int first,
+    int last,
+    bool enabled, {
+    double height = 48,
+  }) => Row(
+    children: [
+      for (var value = first; value <= last; value++)
+        Expanded(
+          child: _RatingSegment(
+            value: value,
+            height: height,
+            filled: value <= (_session.enjoyment ?? 0),
+            onTap: enabled ? () => _rate(value) : null,
+          ),
+        ),
+    ],
+  );
+
+  Widget _buildNote(bool enabled) => _NoteButton(
+    notes: _session.notes,
+    onTap: enabled ? () => widget.onEditText(ReviewTextField.notes) : null,
+  );
 
   Widget _buildDose(bool enabled) {
     final dose = _session.dose;
@@ -246,7 +280,7 @@ class _ShotReviewPanelState extends State<ShotReviewPanel> {
     );
   }
 
-  Widget _buildGrind(bool enabled) {
+  Widget _buildGrind(bool enabled, {String label = 'Grind'}) {
     final grind = _session.grinderSetting;
     VoidCallback? stepper(int direction) {
       final next = enabled ? stepGrind(grind, direction, _grinder) : null;
@@ -257,7 +291,7 @@ class _ShotReviewPanelState extends State<ShotReviewPanel> {
 
     return EditorStepRow(
       id: 'review-grind',
-      label: 'Grind',
+      label: label,
       height: 54,
       value: grind == null || grind.isEmpty ? '-' : grind,
       onDecrease: stepper(-1),
@@ -295,21 +329,30 @@ class _ShotReviewPanelState extends State<ShotReviewPanel> {
 
 class _RatingHeader extends StatelessWidget {
   final double? enjoyment;
+  final String title;
+  final double fontSize;
 
-  const _RatingHeader({required this.enjoyment});
+  const _RatingHeader({
+    required this.enjoyment,
+    this.title = 'How was it?',
+    this.fontSize = 18,
+  });
 
   @override
   Widget build(BuildContext context) {
     final theme = DialThemeScope.of(context);
     final rating = enjoyment;
     return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Expanded(
           child: Text(
-            'How was it?',
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: TextStyle(
               color: theme.foreground,
-              fontSize: 18,
+              fontSize: fontSize,
               height: 1.2,
               fontWeight: FontWeight.w600,
             ),
@@ -336,10 +379,12 @@ String formatRating(double rating) => rating == rating.roundToDouble()
 class _RatingSegment extends StatelessWidget {
   final int value;
   final bool filled;
+  final double height;
   final VoidCallback? onTap;
 
   const _RatingSegment({
     required this.value,
+    required this.height,
     required this.filled,
     required this.onTap,
   });
@@ -360,7 +405,7 @@ class _RatingSegment extends StatelessWidget {
           borderRadius: BorderRadius.circular(12),
           onTap: onTap,
           child: Container(
-            height: 48,
+            height: height,
             margin: const EdgeInsets.symmetric(horizontal: 2),
             alignment: Alignment.center,
             decoration: BoxDecoration(

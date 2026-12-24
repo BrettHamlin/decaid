@@ -1,12 +1,19 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:shadcn_ui/shadcn_ui.dart' show LucideIcons;
 import 'package:reaprime/src/controllers/shot_review_session.dart';
 import 'package:reaprime/src/tablet_ui/charts/curve_samples.dart';
-import 'package:reaprime/src/tablet_ui/charts/shot_curves_chart.dart';
 import 'package:reaprime/src/tablet_ui/dial_theme.dart';
 import 'package:reaprime/src/tablet_ui/dial_widgets.dart';
 import 'package:reaprime/src/tablet_ui/machine_readiness.dart';
 import 'package:reaprime/src/tablet_ui/panels/shot_review.dart';
+import 'package:reaprime/src/tablet_ui/summary/recent_shots.dart';
+import 'package:reaprime/src/tablet_ui/summary/segmented_pills.dart';
+import 'package:reaprime/src/tablet_ui/summary/shot_chart_page.dart';
+import 'package:reaprime/src/tablet_ui/summary/taste_map.dart';
+
+const Duration _pageSlide = Duration(milliseconds: 280);
 
 class LiveSummary {
   final LiveMode mode;
@@ -40,9 +47,11 @@ class LiveSummary {
 class ShotSummaryView extends StatelessWidget {
   final LiveSummary summary;
   final VoidCallback onDone;
+  final VoidCallback? onStopFlush;
   final VoidCallback onPhotoFrame;
   final VoidCallback? onOpenHistory;
-  final ValueChanged<String>? onCompare;
+  final String recipe;
+  final DateTime now;
   final ShotReviewSession? review;
   final CurveSamples? samples;
   final ValueChanged<String>? onUseGrind;
@@ -51,9 +60,11 @@ class ShotSummaryView extends StatelessWidget {
     super.key,
     required this.summary,
     required this.onDone,
+    this.onStopFlush,
     required this.onPhotoFrame,
     this.onOpenHistory,
-    this.onCompare,
+    required this.recipe,
+    required this.now,
     this.review,
     this.samples,
     this.onUseGrind,
@@ -72,6 +83,9 @@ class ShotSummaryView extends StatelessWidget {
       key: const Key('shot-summary-view'),
       title: 'Decaid',
       onBack: onDone,
+      trailing: onStopFlush == null
+          ? null
+          : _StopFlushButton(onPressed: onStopFlush!),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12),
         child: Column(
@@ -144,6 +158,20 @@ class ShotSummaryView extends StatelessWidget {
   }
 }
 
+class _StopFlushButton extends StatelessWidget {
+  final VoidCallback onPressed;
+
+  const _StopFlushButton({required this.onPressed});
+
+  @override
+  Widget build(BuildContext context) => DialPillButton(
+    key: const Key('summary-stop-flush'),
+    label: 'Stop flush',
+    icon: LucideIcons.droplets,
+    onPressed: onPressed,
+  );
+}
+
 class _Stat extends StatelessWidget {
   final String value;
   final String caption;
@@ -190,6 +218,8 @@ class _Stat extends StatelessWidget {
   }
 }
 
+enum _SummaryPage { taste, chart }
+
 class _ReviewedSummary extends StatefulWidget {
   final ShotSummaryView view;
   final ShotReviewSession session;
@@ -206,7 +236,48 @@ class _ReviewedSummary extends StatefulWidget {
 }
 
 class _ReviewedSummaryState extends State<_ReviewedSummary> {
+  late PageController _pages = PageController(initialPage: _page.index);
+  late final RecentShots _recent = RecentShots(
+    storage: widget.session.editor.persistence.storageService,
+    shotId: widget.session.shotId,
+    recipe: widget.view.recipe,
+    now: widget.view.now,
+  );
+  _SummaryPage _page = _SummaryPage.taste;
   ReviewTextField? _editing;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_recent.load());
+  }
+
+  @override
+  void dispose() {
+    _pages.dispose();
+    _recent.dispose();
+    super.dispose();
+  }
+
+  void _show(_SummaryPage page) {
+    if (page == _page) return;
+    unawaited(
+      _pages.animateToPage(
+        page.index,
+        duration: _pageSlide,
+        curve: Curves.easeOutCubic,
+      ),
+    );
+  }
+
+  void _closeEditor() {
+    final previous = _pages;
+    setState(() {
+      _editing = null;
+      _pages = PageController(initialPage: _page.index);
+    });
+    previous.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -217,7 +288,7 @@ class _ReviewedSummaryState extends State<_ReviewedSummary> {
       return ReviewTextEditor(
         field: editing,
         session: widget.session,
-        onClose: () => setState(() => _editing = null),
+        onClose: _closeEditor,
       );
     }
     return DialPanelScaffold(
@@ -225,119 +296,76 @@ class _ReviewedSummaryState extends State<_ReviewedSummary> {
       title: view.summary.headline,
       titleKey: const Key('summary-headline'),
       onBack: view.onDone,
-      trailing: DialPillButton(
-        key: const Key('summary-done'),
-        label: 'Done',
-        gradient: [theme.accent, theme.accent],
-        ink: theme.accentInk,
-        onPressed: view.onDone,
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Expanded(child: _buildShot()),
-          const SizedBox(width: 26),
-          SizedBox(
-            width: shotReviewPanelWidth,
-            child: ShotReviewPanel(
-              session: widget.session,
-              onEditText: (field) => setState(() => _editing = field),
-              onUseGrind: view.onUseGrind,
-            ),
+          if (view.onStopFlush case final onStopFlush?) ...[
+            _StopFlushButton(onPressed: onStopFlush),
+            const SizedBox(width: 12),
+          ],
+          SegmentedPills<_SummaryPage>(
+            selected: _page,
+            onSelected: _show,
+            options: const [
+              (_SummaryPage.taste, 'Taste', 'summary-page-taste'),
+              (_SummaryPage.chart, 'Chart', 'summary-page-chart'),
+            ],
+          ),
+          const SizedBox(width: 12),
+          DialPillButton(
+            key: const Key('summary-done'),
+            label: 'Done',
+            gradient: [theme.accent, theme.accent],
+            ink: theme.accentInk,
+            onPressed: view.onDone,
           ),
         ],
+      ),
+      child: PageView(
+        controller: _pages,
+        onPageChanged: (index) =>
+            setState(() => _page = _SummaryPage.values[index]),
+        children: [_buildTaste(), _buildChart()],
       ),
     );
   }
 
-  Widget _buildShot() {
-    final view = widget.view;
-    final summary = view.summary;
-    final seconds = summary.duration.inMilliseconds / 1000;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        DialCaption(summary.title, maxLines: 1),
-        const SizedBox(height: 10),
-        ListenableBuilder(
-          listenable: widget.session,
-          builder: (context, _) {
-            final yielded =
-                widget.session.record?.annotations?.actualYield ??
-                summary.amount;
-            final dose = widget.session.dose;
-            return Row(
-              children: [
-                ShotFigure(
-                  label: 'Time',
-                  value: '${seconds.toStringAsFixed(1)} s',
-                ),
-                ShotFigure(
-                  label: 'In cup',
-                  value: yielded == null
-                      ? '-'
-                      : '${yielded.toStringAsFixed(1)} g',
-                ),
-                ShotFigure(
-                  label: 'Ratio',
-                  value: yielded == null || dose == null || dose <= 0
-                      ? '-'
-                      : '1 : ${(yielded / dose).toStringAsFixed(1)}',
-                ),
-              ],
-            );
-          },
+  Widget _buildTaste() => Row(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Expanded(
+        flex: 11,
+        child: ListenableBuilder(
+          listenable: _recent,
+          builder: (context, _) =>
+              TastePanel(session: widget.session, past: _recent.tastes),
         ),
-        const SizedBox(height: 12),
-        Expanded(
-          child: ShotCurvesChart(
-            key: const Key('summary-chart'),
-            samples: widget.samples,
-            strips: espressoStrips(hasWeight: widget.samples.hasWeight),
-            semanticsLabel:
-                'Shot chart, ${seconds.toStringAsFixed(1)} seconds long',
-          ),
+      ),
+      const SizedBox(width: 28),
+      Expanded(
+        flex: 9,
+        child: ShotReviewPanel(
+          session: widget.session,
+          afterShot: true,
+          onEditText: (field) => setState(() => _editing = field),
+          onUseGrind: widget.view.onUseGrind,
         ),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            DialRoundButton(
-              key: const Key('summary-photo-frame'),
-              icon: LucideIcons.image,
-              tooltip: 'Photo frame',
-              size: 52,
-              onPressed: view.onPhotoFrame,
-            ),
-            if (view.onCompare != null)
-              ListenableBuilder(
-                listenable: widget.session,
-                builder: (context, _) => widget.session.record == null
-                    ? const SizedBox.shrink()
-                    : Padding(
-                        padding: const EdgeInsets.only(left: 12),
-                        child: DialPillButton(
-                          key: const Key('summary-compare'),
-                          label: 'Compare',
-                          fontSize: 17,
-                          padding: const EdgeInsets.symmetric(horizontal: 14),
-                          onPressed: () =>
-                              view.onCompare!(widget.session.shotId),
-                        ),
-                      ),
-              ),
-            if (view.onOpenHistory != null) ...[
-              const SizedBox(width: 12),
-              DialPillButton(
-                key: const Key('summary-history'),
-                label: 'History',
-                fontSize: 17,
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                onPressed: view.onOpenHistory,
-              ),
-            ],
-          ],
-        ),
-      ],
+      ),
+    ],
+  );
+
+  Widget _buildChart() {
+    final summary = widget.view.summary;
+    return ListenableBuilder(
+      listenable: widget.session,
+      builder: (context, _) => ShotChartPage(
+        samples: widget.samples,
+        seconds: summary.duration.inMilliseconds / 1000,
+        yieldGrams:
+            widget.session.record?.annotations?.actualYield ?? summary.amount,
+        recent: _recent,
+        visible: _page == _SummaryPage.chart,
+      ),
     );
   }
 }
