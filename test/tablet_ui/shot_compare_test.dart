@@ -208,31 +208,6 @@ void main() {
     expect(dialKey('shot-detail-title'), findsOneWidget);
   });
 
-  testWidgets('the summary compares the shot that just finished', (
-    tester,
-  ) async {
-    final dial = DialHarness();
-    await dial.pump(tester);
-    await dial.finishShot(tester, 'fresh');
-    expect(dialKey('summary-compare'), findsNothing);
-    await dial.persistence.persistShot(dial.shot('fresh'));
-    dial.storage.shots['before'] = dial.shot(
-      'before',
-      at: DateTime(2026, 12, 19, 8),
-    );
-    await dial.settle(tester);
-    await tapKey(tester, 'summary-compare');
-    await dial.settle(tester);
-    expect(dialKey('shot-compare'), findsOneWidget);
-    expect(
-      find.descendant(
-        of: dialKey('shot-compare-shot'),
-        matching: find.textContaining('Today'),
-      ),
-      findsOneWidget,
-    );
-  });
-
   for (final finish in DialFinish.values) {
     testWidgets('${finish.wireName} separates the shots by line style', (
       tester,

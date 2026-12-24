@@ -9992,7 +9992,10 @@ components:
           type: object
           nullable: true
           additionalProperties: true
-          description: Null clears custom data and its legacy metadata alias on update.
+          description: >-
+            Null clears custom data and its legacy metadata alias on update. The
+            tablet UI stores the logged taste under `taste` as `balance` (-1 sour
+            to 1 bitter) and `strength` (-1 watery to 1 strong).
 
     ShotRecord:
       type: object

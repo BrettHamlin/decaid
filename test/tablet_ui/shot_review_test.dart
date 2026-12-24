@@ -4,8 +4,10 @@ import 'package:reaprime/src/controllers/shot_review_session.dart';
 import 'package:reaprime/src/models/data/grinder.dart';
 import 'package:reaprime/src/models/data/shot_annotations.dart';
 import 'package:reaprime/src/models/data/shot_state_event.dart';
+import 'package:reaprime/src/models/data/taste_point.dart';
 import 'package:reaprime/src/models/data/workflow_context.dart';
 import 'package:reaprime/src/models/device/machine.dart';
+import 'package:reaprime/src/tablet_ui/charts/shot_story_chart.dart';
 import 'package:reaprime/src/tablet_ui/dial_theme.dart';
 import 'package:reaprime/src/tablet_ui/panels/shot_review.dart';
 
@@ -65,9 +67,7 @@ void main() {
       await tapKey(tester, 'summary-done');
     });
 
-    testWidgets('dose, grind, words and notes are saved together', (
-      tester,
-    ) async {
+    testWidgets('taste, grind and notes are saved together', (tester) async {
       final dial = DialHarness();
       dial.workflow.updateWorkflow(
         context: const WorkflowContext(
@@ -81,14 +81,17 @@ void main() {
       await dial.persistence.persistShot(dial.shot('full'));
       await dial.settle(tester);
 
-      await tapKey(tester, 'review-dose-plus');
+      expect(dialKey('review-dose-value'), findsNothing);
+      await tapKey(tester, 'taste-sour');
+      expect(
+        dialText(tester, 'taste-status'),
+        'Logged: very sour. Next time, grind a little finer.',
+      );
       await tapKey(tester, 'review-grind-plus');
-      await tapKey(tester, 'review-word-sweet');
       await tapKey(tester, 'review-note');
       final field = dialKey('review-text-field');
       expect(tester.getRect(field).bottom, lessThanOrEqualTo(250));
       expect(tester.getRect(field).width, greaterThan(850));
-      expect(tester.widget<TextField>(field).controller!.text, 'Sweet');
       await tester.enterText(field, 'Sweet, plum');
       await tapKey(tester, 'review-text-done');
       expect(dialText(tester, 'review-note-text'), 'Sweet, plum');
@@ -99,7 +102,9 @@ void main() {
       await dial.settle(tester);
 
       final stored = dial.storage.shots['full']!;
-      expect(stored.annotations?.actualDoseWeight, 18.1);
+      expect(stored.annotations?.extras, {
+        'taste': {'balance': -0.75, 'strength': 0.0},
+      });
       expect(stored.annotations?.espressoNotes, 'Sweet, plum');
       expect(stored.workflow.context?.grinderSetting, '2.5');
       await tapKey(tester, 'summary-done');
@@ -164,6 +169,69 @@ void main() {
       await tapKey(tester, 'summary-done');
       expect(dial.storage.shots['errored']!.annotations?.enjoyment, 4);
     });
+
+    testWidgets('a flush leaves the review and its chart in place', (
+      tester,
+    ) async {
+      final dial = DialHarness();
+      await dial.pump(tester);
+      await dial.finishShot(tester, 'kept');
+      await dial.persistence.persistShot(dial.shot('kept'));
+      await dial.settle(tester);
+      await tapKey(tester, 'review-rate-8');
+      await tapKey(tester, 'summary-page-chart');
+      await tester.pumpAndSettle();
+      ShotStoryChart chart() =>
+          tester.widget<ShotStoryChart>(dialKey('summary-chart'));
+      final points = chart().samples.length;
+      expect(points, greaterThan(0));
+      expect(dialKey('summary-stop-flush'), findsNothing);
+
+      await dial.emit(tester, MachineState.flush, MachineSubstate.pouring);
+      expect(dialKey('live-brew-view'), findsNothing);
+      expect(chart().samples.length, points);
+      await tapKey(tester, 'summary-page-taste');
+      await tester.pumpAndSettle();
+      expect(dialText(tester, 'review-rating'), '8 / 10');
+      await tapKey(tester, 'taste-bitter');
+      await tapKey(tester, 'summary-stop-flush');
+      expect(dial.de1.requested, [MachineState.idle]);
+
+      await dial.emit(tester, MachineState.idle, MachineSubstate.idle);
+      expect(dialKey('summary-stop-flush'), findsNothing);
+      expect(dialKey('shot-review'), findsOneWidget);
+      await tester.pump(shotReviewSaveDelay);
+      await dial.settle(tester);
+      final saved = dial.storage.shots['kept']!.annotations;
+      expect(saved?.enjoyment, 8);
+      expect(
+        TastePoint.fromExtras(saved?.extras),
+        TastePoint(balance: 0.75, strength: 0),
+      );
+      await tapKey(tester, 'summary-done');
+    });
+
+    testWidgets(
+      'leaving during a flush goes home, and a new shot still opens',
+      (tester) async {
+        final dial = DialHarness();
+        await dial.pump(tester);
+        await dial.finishShot(tester, 'left');
+        await dial.emit(tester, MachineState.flush, MachineSubstate.pouring);
+        await tapKey(tester, 'summary-done');
+        await dial.emit(tester, MachineState.flush, MachineSubstate.pouring);
+        expect(dialKey('home-flush'), findsOneWidget);
+
+        await dial.emit(tester, MachineState.espresso, MachineSubstate.pouring);
+        expect(dialKey('live-brew-view'), findsOneWidget);
+        await dial.emit(tester, MachineState.idle, MachineSubstate.idle);
+        await tapKey(tester, 'summary-done');
+
+        await dial.emit(tester, MachineState.flush, MachineSubstate.pouring);
+        expect(dialKey('live-brew-view'), findsOneWidget);
+        await dial.emit(tester, MachineState.idle, MachineSubstate.idle);
+      },
+    );
 
     testWidgets('steam skips summary and returns straight to home', (
       tester,
@@ -281,13 +349,19 @@ void main() {
         await dial.settings.setDialThemeFinish(finish.wireName);
         await dial.settle(tester);
         check('${finish.label} summary');
+        await tapKey(tester, 'summary-page-chart');
+        await tester.pumpAndSettle();
+        check('${finish.label} summary chart');
+        await tapKey(tester, 'summary-page-taste');
+        await tester.pumpAndSettle();
         for (final opener in ['review-note', 'review-grind-edit']) {
           await tapKey(tester, opener);
           check('${finish.label} $opener');
           await tapKey(tester, 'review-text-done');
         }
       }
-      await tapKey(tester, 'summary-history');
+      await tapKey(tester, 'summary-done');
+      await tapKey(tester, 'home-last-shot');
       await dial.settle(tester);
       for (final finish in DialFinish.values) {
         await dial.settings.setDialThemeFinish(finish.wireName);
